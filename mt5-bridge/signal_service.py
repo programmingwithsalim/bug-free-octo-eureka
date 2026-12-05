@@ -20,6 +20,7 @@ import bias as BIAS
 import history as H
 import news as NEWS
 import notify as NOTIFY
+import pa_indicator as PI
 import patterns as P
 import strategies as S
 
@@ -37,7 +38,8 @@ DEFAULT_CFG = {
     "scalps": True,
     "quiet": {"enabled": False, "start": 22, "end": 6},     # UTC hours: no alerts in this window
 }
-FRESH_SEC = 20 * 60                 # a bar older than this is never alerted (startup / PC woke from sleep)
+ONE_AT_A_TIME = {"pa_pullback", "pa_pullback_raw"}      # the price-action indicator tracks a single trade at a time
+FRESH_SEC = 20 * 60                # a bar older than this is never alerted (startup / PC woke from sleep)
 STALE_AFTER = 30.0                  # heartbeat is refreshed every ~2s; a scan itself can take several seconds
 
 
@@ -169,9 +171,11 @@ class Service:
         passed = bool(gate.get(sig["setup"], {}).get("passes"))
         if pref == "off" or (pref == "auto" and not passed):
             return False, "setup not enabled (it has not passed the backtest gate)" if pref == "auto" else "setup off"
+        if sig["setup"] in ONE_AT_A_TIME and any(o["setup"] == sig["setup"] for o in self.state["open"]):
+            return False, "a trade from this indicator is still open (one trade tracked at a time)"
         if sig["mode"] == "scalp" and not cfg["scalps"]:
             return False, "scalps off"
-        if sig["score"] < cfg["minScore"]:
+        if sig["setup"] != "pa_pullback_raw" and sig["score"] < cfg["minScore"]:     # the raw indicator has no score
             return False, f"score {sig['score']} < {cfg['minScore']}"
         day = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d")
         if self.state["day_counts"].get(day, 0) >= cfg["maxPerDay"]:
@@ -220,6 +224,13 @@ class Service:
             self.handle(plan, cfg)
         for sig in S.scan(ctx, i):
             self.handle(sig, cfg)
+        for cand in PI.signals(s, i, ctx.key_levels(i)):          # the charted indicator exactly as specified (no H4/H1 filter)
+            risk = abs(cand["entry"] - cand["sl"])
+            rd = ctx.read(i)
+            self.handle({**cand, "setup": "pa_pullback_raw", "name": "Price action indicator: trend pullback", "tf": ctx.tf, "i": i, "time": s.t[i],
+                         "close_time": s.t[i] + ctx.tfs, "score": 0, "mode": "trend", "rr": 2.0, "risk": risk, "atr": s.atr[i],
+                         "tp1": cand["entry"] + (1 if cand["side"] == "buy" else -1) * risk,
+                         "bias": {"bias": rd["bias"], "regime": rd["regime"], "why": rd["why"], "h4": (rd.get("h4") or {}).get("trend"), "h1": (rd.get("h1") or {}).get("trend")}}, cfg)
         r = ctx.read(i)
         t_close = s.t[i] + ctx.tfs
         day = datetime.fromtimestamp(t_close, timezone.utc).strftime("%Y-%m-%d")

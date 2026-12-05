@@ -32,7 +32,7 @@ export const DEFAULT_ALERTS: AlertsConfig = {
 };
 
 export const SETUP_KEYS = [
-  "sweep_mss", "sweep_reject", "news_sweep", "double_top", "double_bottom", "head_shoulders", "inverse_head_shoulders", "trendline_bounce", "trendline_break", "range_scalp",
+  "sweep_mss", "sweep_reject", "news_sweep", "double_top", "double_bottom", "head_shoulders", "inverse_head_shoulders", "trendline_bounce", "trendline_break", "range_scalp", "pa_choch_zone", "pa_bos_zone", "pa_pullback", "pa_pullback_raw",
 ] as const;
 
 const num = (v: unknown, d: number, min: number, max: number) => {

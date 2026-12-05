@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import { Bot, CalendarDays, Check, LayoutDashboard, LineChart, Moon, NotebookPen, Radar, RefreshCw, Settings, Sparkles, Sun, TriangleAlert } from "lucide-react";
+import { Bot, CalendarDays, CandlestickChart, Check, LayoutDashboard, LineChart, Moon, NotebookPen, Radar, RefreshCw, Settings, Sparkles, Sun, TriangleAlert } from "lucide-react";
 import { useJournal } from "@/lib/store";
 import { useTheme } from "@/lib/theme";
 import { useAnalysis } from "@/lib/useAnalysis";
@@ -11,6 +11,7 @@ import Insights from "./Insights";
 import SettingsPanel from "./SettingsPanel";
 import BotPanel from "./BotPanel";
 import SignalsPanel from "./SignalsPanel";
+import IndicatorPanel from "./IndicatorPanel";
 import Seg from "./Seg";
 
 const TABS = [
@@ -19,6 +20,7 @@ const TABS = [
   { id: "Journal", icon: NotebookPen },
   { id: "Insights", icon: Sparkles },
   { id: "Signals", icon: Radar },
+  { id: "Indicator", icon: CandlestickChart },
   { id: "Bot", icon: Bot },
   { id: "Settings", icon: Settings },
 ] as const;
@@ -98,6 +100,7 @@ export default function App() {
           {tab === "Journal" && <Journal j={j} an={an} />}
           {tab === "Insights" && <Insights j={j} an={an} go={setTab} theme={theme} />}
           {tab === "Signals" && <SignalsPanel />}
+          {tab === "Indicator" && <IndicatorPanel theme={theme} />}
           {tab === "Bot" && <BotPanel j={j} />}
           {tab === "Settings" && <SettingsPanel j={j} />}
         </div>

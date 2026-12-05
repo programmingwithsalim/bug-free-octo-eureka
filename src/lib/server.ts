@@ -276,6 +276,23 @@ const runPy = (script: string, args: string[], timeout: number): Promise<any> =>
     reject(new Error(err ? `Could not run Python (${err.message})` : "Empty response"));
   });
 });
+/** Chart data for the price-action indicator (candles, BOS/CHoCH, signals + outcomes). Cached 20s so polling stays cheap. */
+let indCache: { key: number; at: number; data: any } | null = null;
+export async function getIndicatorView(bars: number): Promise<any> {
+  if (indCache && indCache.key === bars && Date.now() - indCache.at < 20_000) return indCache.data;
+  const data = await runPy("indicator_view.py", ["--data-dir", DATA_DIR, "--bars", String(bars)], 120_000);
+  if (data?.ok) {
+    const bt = await readBacktest();
+    const row = (k: string) => {
+      const r = bt?.report.setups.find((x) => x.setup === k);
+      return r ? { n: r.total.n, win: r.total.win, avg_r: r.total.avg_r, pf: r.total.pf, oos_n: r.out_of_sample.n, oos_avg_r: r.out_of_sample.avg_r, passes: r.passes } : null;
+    };
+    data.evidence = { raw: row("pa_pullback_raw"), filtered: row("pa_pullback"), generated: bt?.generated ?? null };
+    indCache = { key: bars, at: Date.now(), data };
+  }
+  return data;
+}
+
 /** Sends a test alert on every enabled channel using the saved config. */
 export const runAlertTest = () => runPy("notify.py", ["--test", "--config", botFile("alerts-config.json")], 60_000);
 /** Re-runs the 13-month backtest (about a minute) and writes data/backtest.json. */

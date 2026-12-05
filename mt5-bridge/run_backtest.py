@@ -72,6 +72,7 @@ def main():
     t0 = time.time()
     trades = BT.run(s, ctx, progress=lambda i, n: print(f"  bar {i}/{n}  {time.time() - t0:.0f}s", flush=True))
     trades += BT.run_plans(s, ctx)
+    trades += BT.run_indicator(s, ctx)
     trades.sort(key=lambda t: t["t"])
     rep = BT.report(trades)
     # how much of the time was each regime? (sanity: neither 0% nor 100% ranging)

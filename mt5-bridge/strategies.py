@@ -12,12 +12,14 @@ from bisect import bisect_right
 
 import bias as BIAS
 import patterns as P
+import pa_indicator as PI
+import price_action as PA
 
 TF_SEC = {"M1": 60, "M5": 300, "M15": 900, "M30": 1800, "H1": 3600, "H4": 14400, "D1": 86400}
 ENTRY_TF = "M15"
 MIN_RR_TREND = 1.2
 MIN_RR_SCALP = 1.1
-SCALP_SETUPS = {"sweep_reject", "sweep_mss", "double_top", "double_bottom", "news_sweep", "range_scalp"}
+SCALP_SETUPS = {"sweep_reject", "sweep_mss", "double_top", "double_bottom", "news_sweep", "range_scalp", "pa_choch_zone", "pa_bos_zone", "pa_pullback"}
 
 SETUPS = {
     "sweep_mss": {"name": "Liquidity sweep + structure shift", "base": 45, "about": "Stops above/below a swing high/low, previous day/week level or Asia range are taken, then price closes back through structure."},
@@ -30,6 +32,10 @@ SETUPS = {
     "trendline_bounce": {"name": "Trendline bounce", "base": 38, "about": "A 3+ touch trendline holds and a confirming candle forms at it."},
     "trendline_break": {"name": "Trendline break", "base": 28, "about": "A 3+ touch trendline is broken by a strong close (momentum, lower base quality)."},
     "range_scalp": {"name": "Range-edge scalp", "base": 38, "about": "While H1 is consolidating: a rejection candle at the top/bottom of the range, targeting the middle."},
+    "pa_pullback": {"name": "Price action indicator: trend pullback (bias-filtered)", "base": 40, "about": "Structure trend (BOS/CHoCH), pullback into the lower/upper half of the recent range, trigger: sweep & reclaim, engulfing or pin bar; only with the H4/H1 bias, scalp mode in a range."},
+    "pa_pullback_raw": {"name": "Price action indicator: trend pullback (raw, as charted)", "base": 40, "about": "The charted indicator exactly as specified, no higher-timeframe filter, one trade tracked at a time."},
+    "pa_choch_zone": {"name": "Price action: change of character + zone retest", "base": 40, "about": "A displacement candle breaks structure against the trend (CHoCH); first return into the order block / fair value gap, in discount (buys) or premium (sells), rejected on a closed candle."},
+    "pa_bos_zone": {"name": "Price action: break of structure + zone retest", "base": 40, "about": "A displacement candle breaks structure with the trend (BOS); first return into the order block / fair value gap in discount/premium, rejected on a closed candle."},
     "draw_07": {"name": "Daily plan: draw on liquidity (London open)", "base": 0, "about": "At 07:00 UTC head toward the nearer of the previous day's high/low (it is taken out first ~79% of days)."},
     "draw_12": {"name": "Daily plan: draw on liquidity (New York run-up)", "base": 0, "about": "At 12:00 UTC head toward the nearer of the previous day's high/low."},
 }
@@ -222,6 +228,8 @@ def score(cand, ctx: Context, i, r, mode):
         parts.append((5, f"Near the round number {round(lvl / 50) * 50:.0f}"))
     if cand.get("equal"):
         parts.append((5, "Equal highs/lows: a deeper liquidity pool"))
+    if cand.get("swept"):
+        parts.append((10, "Liquidity was swept before the shift (stops taken first)"))
     # 4. target at a key level = draw on liquidity
     if cand.get("target_label"):
         parts.append((6, f"Target is a key level: {cand['target_label']} {cand['tp']:.2f}"))
@@ -274,6 +282,8 @@ def scan(ctx: Context, i, setups=None):
     cands += P.trendline_signals(s, i, piv)
     cands += P.sweep_signals(s, i, piv, extra)
     cands += news_sweep(ctx, i)
+    cands += PA.signals(s, i, extra)
+    cands += PI.signals(s, i, extra)
     if mode == "scalp":
         cands += range_scalp(ctx, i, r)
     out = {}
