@@ -4,6 +4,7 @@ import { CandlestickSeries, ColorType, LineSeries, LineStyle, createChart, creat
 import { RefreshCw } from "lucide-react";
 import type { IndSignal, IndView } from "@/lib/indicator";
 import { localOffsetSec } from "@/lib/chart";
+import { SYMBOL_LABELS, symbolLabel } from "@/lib/alerts";
 
 const css = (n: string) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const px = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -61,17 +62,19 @@ export default function IndicatorPanel({ theme }: { theme: string }) {
   const [err, setErr] = useState<string | null>(null);
   const [bars, setBars] = useState(400);
   const [busy, setBusy] = useState(false);
+  const [symbol, setSymbol] = useState("XAUUSDm");
 
   const load = useCallback(async () => {
     setBusy(true);
     try {
-      const r = await fetch(`/api/indicator?bars=${bars}`);
+      const r = await fetch(`/api/indicator?bars=${bars}&symbol=${encodeURIComponent(symbol)}`);
       const d = await r.json();
       if (!r.ok || !d.ok) throw new Error(d.error ?? "Could not load the indicator");
       setV(d); setErr(null);
     } catch (e) { setErr((e as Error).message); }
     setBusy(false);
-  }, [bars]);
+  }, [bars, symbol]);
+  useEffect(() => { setV(null); }, [symbol]);          // never show one market's chart under another market's name
   useEffect(() => { load(); const id = setInterval(load, 60_000); return () => clearInterval(id); }, [load]);
 
   const last: IndSignal | undefined = v?.signals[v.signals.length - 1];
@@ -81,6 +84,7 @@ export default function IndicatorPanel({ theme }: { theme: string }) {
       <div className="page-head">
         <div><h2>Price action indicator</h2><div className="sub">Structure trend, pullback to the right half of the range, sweep / engulfing / pin-bar trigger. One trade tracked at a time.</div></div>
         <div className="bar" style={{ margin: 0 }}>
+          {Object.entries(SYMBOL_LABELS).map(([s, name]) => <button key={s} className={`btn ${s === symbol ? "" : "ghost"}`} aria-pressed={s === symbol} onClick={() => setSymbol(s)}>{name}</button>)}
           <select className="sel" value={bars} onChange={(e) => setBars(Number(e.target.value))} aria-label="Bars">{[200, 400, 800, 1500].map((b) => <option key={b} value={b}>Last {b} candles (M15)</option>)}</select>
           <button className="btn ghost" onClick={load} disabled={busy}><RefreshCw size={15} className={busy ? "spin" : ""} />Refresh</button>
         </div>
@@ -92,7 +96,7 @@ export default function IndicatorPanel({ theme }: { theme: string }) {
       </div>
       {ev?.raw && (
         <div className={`note ${ev.raw.avg_r < 0.1 ? "neg" : ""}`}>
-          <b>Honest scoreboard</b> (13 months of XAUUSD M15, spread paid, entry at the next candle's open): as charted, this indicator made <b>{ev.raw.avg_r >= 0 ? "+" : ""}{ev.raw.avg_r.toFixed(2)}R per trade</b> over {ev.raw.n} trades ({Math.round(ev.raw.win * 100)}% win, profit factor {ev.raw.pf.toFixed(2)}), {ev.raw.oos_avg_r >= 0 ? "+" : ""}{ev.raw.oos_avg_r.toFixed(2)}R on the held-out last 30%. {ev.raw.passes ? "It passed the quality gate." : "It did NOT pass the quality gate, so alerts for it stay off unless you switch them on. Treat the signals as a structured prompt to look, not an edge."}{ev.filtered ? ` With the H4/H1 bias filter added it scored ${ev.filtered.avg_r >= 0 ? "+" : ""}${ev.filtered.avg_r.toFixed(2)}R (${ev.filtered.n} trades).` : ""}
+          <b>Honest scoreboard</b> (13 months of {symbolLabel(symbol)} M15, spread paid, entry at the next candle's open): as charted, this indicator made <b>{ev.raw.avg_r >= 0 ? "+" : ""}{ev.raw.avg_r.toFixed(2)}R per trade</b> over {ev.raw.n} trades ({Math.round(ev.raw.win * 100)}% win, profit factor {ev.raw.pf.toFixed(2)}), {ev.raw.oos_avg_r >= 0 ? "+" : ""}{ev.raw.oos_avg_r.toFixed(2)}R on the held-out last 30%. {ev.raw.passes ? "It passed the quality gate." : "It did NOT pass the quality gate, so alerts for it stay off unless you switch them on. Treat the signals as a structured prompt to look, not an edge."}{ev.filtered ? ` With the H4/H1 bias filter added it scored ${ev.filtered.avg_r >= 0 ? "+" : ""}${ev.filtered.avg_r.toFixed(2)}R (${ev.filtered.n} trades).` : ""}
         </div>
       )}
 

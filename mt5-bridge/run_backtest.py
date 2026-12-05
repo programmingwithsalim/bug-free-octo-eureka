@@ -16,12 +16,12 @@ import patterns as P
 import strategies as S
 
 
-def liquidity_stats(h1_rows):
+def liquidity_stats(h1_rows, crypto=False):
     """How often did a day take out the previous day's high/low, and which side first? (the 'draw on liquidity' claim)"""
     days = {}
     for r in h1_rows:
         days.setdefault(r[0] // 86400, []).append(r)
-    keys = [d for d in sorted(days) if len(days[d]) >= 12 and (d + 4) % 7 < 5]
+    keys = [d for d in sorted(days) if len(days[d]) >= 12 and (crypto or (d + 4) % 7 < 5)]
     rows = []
     for a, b in zip(keys, keys[1:]):
         pdh, pdl = max(x[2] for x in days[a]), min(x[3] for x in days[a])
@@ -62,17 +62,23 @@ def main():
         m15 = H.get_rows(mt5, a.data_dir, a.symbol, "M15", a.days, now)
         h1 = H.get_rows(mt5, a.data_dir, a.symbol, "H1", a.days + 120, now)
         h4 = H.get_rows(mt5, a.data_dir, a.symbol, "H4", a.days + 300, now)
+        info = mt5.symbol_info(a.symbol)
+        # each symbol pays its OWN spread (gold ~$0.25, Bitcoin tens of dollars); the broker's current spread is the best estimate we have
+        spread = (info.spread * info.point) if info is not None and info.spread > 0 else BT.SPREAD
     finally:
         mt5.shutdown()
+    if len(m15) < BT.WARMUP + 200:
+        print(json.dumps({"ok": False, "error": f"Not enough {a.symbol} history from MT5 (M15 {len(m15)} bars). Open the symbol in MetaTrader 5 and scroll its chart back so the history downloads."}))
+        sys.exit(1)
     if a.limit:
         m15 = m15[-a.limit:]
     s = P.Series(m15)
     htf = BIAS.HTF(P.Series(h1), P.Series(h4))
-    ctx = S.Context(s, "M15", htf=htf)
+    ctx = S.Context(s, "M15", htf=htf, symbol=a.symbol)
     t0 = time.time()
-    trades = BT.run(s, ctx, progress=lambda i, n: print(f"  bar {i}/{n}  {time.time() - t0:.0f}s", flush=True))
-    trades += BT.run_plans(s, ctx)
-    trades += BT.run_indicator(s, ctx)
+    trades = BT.run(s, ctx, progress=lambda i, n: print(f"  bar {i}/{n}  {time.time() - t0:.0f}s", flush=True), spread=spread)
+    trades += BT.run_plans(s, ctx, spread=spread)
+    trades += BT.run_indicator(s, ctx, spread=spread)
     trades.sort(key=lambda t: t["t"])
     rep = BT.report(trades)
     # how much of the time was each regime? (sanity: neither 0% nor 100% ranging)
@@ -83,13 +89,16 @@ def main():
             continue
         regimes["stand_aside" if (r["regime"] == "trending" and r["bias"] == "neutral") else r["regime"]] += 1
     tot = sum(regimes.values()) or 1
-    out = {"ok": True, "symbol": a.symbol, "generated": int(now), "spread": BT.SPREAD, "bars": s.n, "from": s.t[BT.WARMUP], "to": s.t[-1],
-           "seconds": round(time.time() - t0, 1), "regime_share": {k: v / tot for k, v in regimes.items()}, "liquidity": liquidity_stats(h1), "report": rep,
+    out = {"ok": True, "symbol": a.symbol, "generated": int(now), "spread": round(spread, 4), "bars": s.n, "from": s.t[BT.WARMUP], "to": s.t[-1],
+           "seconds": round(time.time() - t0, 1), "regime_share": {k: v / tot for k, v in regimes.items()}, "liquidity": liquidity_stats(h1, S.is_crypto(a.symbol)), "report": rep,
            "note": "News-based setups cannot be backtested (no historical economic calendar) and are excluded."}
     os.makedirs(a.data_dir, exist_ok=True)
-    with open(os.path.join(a.data_dir, "backtest.json"), "w", encoding="utf8") as f:
-        json.dump(out, f)
-    with open(os.path.join(a.data_dir, "backtest_trades.json"), "w", encoding="utf8") as f:
+    safe = "".join(ch for ch in a.symbol if ch.isalnum() or ch in "._-")
+    names = [f"backtest-{safe}.json"] + (["backtest.json"] if a.symbol == "XAUUSDm" else [])    # backtest.json = legacy name for gold
+    for n in names:
+        with open(os.path.join(a.data_dir, n), "w", encoding="utf8") as f:
+            json.dump(out, f)
+    with open(os.path.join(a.data_dir, f"backtest_trades-{safe}.json"), "w", encoding="utf8") as f:
         json.dump(trades, f)
     print(json.dumps({"ok": True, "trades": rep["n_trades"], "seconds": out["seconds"]}))
     ov = rep["overall"]

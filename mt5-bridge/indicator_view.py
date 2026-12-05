@@ -66,7 +66,7 @@ def main():
     if len(m15) < 300 or len(h1) < 60 or len(h4) < 40:
         print(json.dumps({"ok": False, "error": f"Not enough {a.symbol} history from MT5 (M15 {len(m15)}, H1 {len(h1)}, H4 {len(h4)})."}))
         sys.exit(1)
-    ctx = S.Context(P.Series(m15), S.ENTRY_TF, htf=BIAS.HTF(P.Series(h1), P.Series(h4)))
+    ctx = S.Context(P.Series(m15), S.ENTRY_TF, htf=BIAS.HTF(P.Series(h1), P.Series(h4)), symbol=a.symbol)
     print(json.dumps(build_view(ctx, max(100, min(a.bars, 1500)))))
 
 

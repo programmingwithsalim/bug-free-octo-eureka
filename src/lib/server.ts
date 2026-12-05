@@ -254,8 +254,14 @@ export async function readSignalFeed(): Promise<{ signals: SignalRec[]; infos: I
   }
   return { signals: [...byId.values()].sort((a, b) => b.close_time - a.close_time).slice(0, 60), infos: infos.reverse().slice(0, 30), suppressed };
 }
-export async function readBacktest(): Promise<Backtest | null> {
-  try { return JSON.parse(await fs.readFile(botFile("backtest.json"), "utf8")); } catch { return null; }
+const SAFE_SYMBOL = /^[A-Za-z0-9._#-]{1,24}$/;
+const safeName = (s: string) => s.replace(/[^A-Za-z0-9._-]/g, "");
+/** Backtest of one symbol (data/backtest-<SYMBOL>.json). Gold also falls back to the legacy data/backtest.json. */
+export async function readBacktest(symbol = "XAUUSDm"): Promise<Backtest | null> {
+  if (!SAFE_SYMBOL.test(symbol)) return null;
+  try { return JSON.parse(await fs.readFile(botFile(`backtest-${safeName(symbol)}.json`), "utf8")); } catch {}
+  if (symbol === "XAUUSDm") { try { return JSON.parse(await fs.readFile(botFile("backtest.json"), "utf8")); } catch {} }
+  return null;
 }
 export async function startSignalService(): Promise<void> {
   if ((await readSignalStatus()).running) return;
@@ -277,26 +283,32 @@ const runPy = (script: string, args: string[], timeout: number): Promise<any> =>
   });
 });
 /** Chart data for the price-action indicator (candles, BOS/CHoCH, signals + outcomes). Cached 20s so polling stays cheap. */
-let indCache: { key: number; at: number; data: any } | null = null;
-export async function getIndicatorView(bars: number): Promise<any> {
-  if (indCache && indCache.key === bars && Date.now() - indCache.at < 20_000) return indCache.data;
-  const data = await runPy("indicator_view.py", ["--data-dir", DATA_DIR, "--bars", String(bars)], 120_000);
+const indCache = new Map<string, { at: number; data: any }>();
+export async function getIndicatorView(bars: number, symbol = "XAUUSDm"): Promise<any> {
+  if (!SAFE_SYMBOL.test(symbol)) return { ok: false, error: "bad symbol" };
+  const ck = `${symbol}|${bars}`, hit = indCache.get(ck);
+  if (hit && Date.now() - hit.at < 20_000) return hit.data;
+  const data = await runPy("indicator_view.py", ["--data-dir", DATA_DIR, "--bars", String(bars), "--symbol", symbol], 120_000);
   if (data?.ok) {
-    const bt = await readBacktest();
+    data.symbol = symbol;
+    const bt = await readBacktest(symbol);
     const row = (k: string) => {
       const r = bt?.report.setups.find((x) => x.setup === k);
       return r ? { n: r.total.n, win: r.total.win, avg_r: r.total.avg_r, pf: r.total.pf, oos_n: r.out_of_sample.n, oos_avg_r: r.out_of_sample.avg_r, passes: r.passes } : null;
     };
     data.evidence = { raw: row("pa_pullback_raw"), filtered: row("pa_pullback"), generated: bt?.generated ?? null };
-    indCache = { key: bars, at: Date.now(), data };
+    indCache.set(ck, { at: Date.now(), data });
   }
   return data;
 }
 
 /** Sends a test alert on every enabled channel using the saved config. */
 export const runAlertTest = () => runPy("notify.py", ["--test", "--config", botFile("alerts-config.json")], 60_000);
-/** Re-runs the 13-month backtest (about a minute) and writes data/backtest.json. */
-export const runBacktestJob = () => runPy("run_backtest.py", ["--data-dir", DATA_DIR], 5 * 60_000);
+/** Re-runs the 13-month backtest for one symbol (about a minute) and writes data/backtest-<SYMBOL>.json. */
+export const runBacktestJob = (symbol = "XAUUSDm") => {
+  if (!SAFE_SYMBOL.test(symbol)) return Promise.reject(new Error("bad symbol"));
+  return runPy("run_backtest.py", ["--data-dir", DATA_DIR, "--symbol", symbol], 8 * 60_000);
+};
 
 export async function stopBot(): Promise<void> {
   const { running, status } = await readBotStatus();
