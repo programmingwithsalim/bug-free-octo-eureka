@@ -23,6 +23,11 @@ Method (top-down): **H4 + H1 decide bias and regime first; entries are M15 only.
 - Telegram: create a bot with @BotFather, send it "hi", get your chat id from @userinfobot, paste both in the tab, Save, **Send test alert**. The token is stored only in `data/alerts-config.json` (git-ignored) and never sent back to the browser.
 - News calendar: public weekly feed, cached hourly; if unreachable the service says so and runs without news awareness.
 
+## Price action indicator (the **Indicator** tab)
+A charted M15 indicator: **trend** from market structure (a close beyond the last swing high/low is drawn as a **BOS** = continuation or **CHoCH** = reversal on the broken level), **pullback** (longs only in the lower half of the recent range, shorts in the upper half), **trigger** in the trend direction (liquidity sweep & reclaim, engulfing candle, or pin bar), **signal** = green triangle below the bar (long) / red above (short) with a stop beyond the trigger candle and a 2R target, entry/stop/target lines stay on the chart, and **one trade is tracked at a time**. Strictly causal (closed candles, nothing repaints). Code: `mt5-bridge/pa_indicator.py` (+ `indicator_view.py`, `price_action.py` for the stricter zone-retest variant).
+
+**Backtest result (13 months XAUUSD M15, spread paid): no edge.** As charted: 346 trades, 31% win, -0.09R per trade (-0.13R out-of-sample); with the H4/H1 bias filter -0.25R. Across 1R/1.5R/2R/3R targets it stays slightly negative and a flipped-direction control does about as well, so the trend + trigger carry no measurable directional information on this data. It is shipped as a structured, honest chart tool; alerts for it are off unless you switch them on (the quality gate decides). Re-run the numbers any time from the Signals tab (Strategy lab).
+
 ## Storage (Postgres)
 Run once: `npm run db:setup -- --password <your postgres password>` (creates the `trade_journal` database and tables, writes the connection string to the git-ignored `.env.local`), then restart `npm run dev`. The first start imports an existing `data/journal.json` (left in place as a backup). Without `.env.local` the app keeps using `data/*.json`.
 Stored in Postgres: trades + journal notes, account, cached MT5 candles, and per-trade analyses. The Bot's files (`bot-*.json`) stay in `data/`. The password is never committed.

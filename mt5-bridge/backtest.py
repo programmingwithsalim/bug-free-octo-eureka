@@ -18,6 +18,7 @@ SPREAD = 0.25
 MAX_HOLD = {"trend": 96, "scalp": 32}
 WARMUP = 320
 NEWS_ONLY = {"news_sweep"}
+ONE_AT_A_TIME = {"pa_pullback"}        # the price-action indicator tracks a single trade at a time, long or short
 
 
 def simulate(s, sig, spread=SPREAD):
@@ -57,7 +58,7 @@ def run(s: P.Series, ctx: S.Context, setups=None, progress=None, spread=SPREAD):
         for sig in S.scan(ctx, i, setups):
             if sig["setup"] in NEWS_ONLY:
                 continue
-            key = (sig["setup"], sig["side"])
+            key = (sig["setup"],) if sig["setup"] in ONE_AT_A_TIME else (sig["setup"], sig["side"])
             if busy_until.get(key, -1) >= i:
                 continue
             t = simulate(s, sig, spread)
@@ -65,6 +66,17 @@ def run(s: P.Series, ctx: S.Context, setups=None, progress=None, spread=SPREAD):
                 trades.append(t)
                 busy_until[key] = i + t["bars"]
     return trades
+
+
+def run_indicator(s: P.Series, ctx: S.Context, spread=SPREAD):
+    """The charted price-action indicator exactly as specified (no H4/H1 filter), one trade tracked at a time."""
+    import pa_indicator as PI
+    out = []
+    for sig in PI.compute(ctx, start=WARMUP)["signals"]:
+        t = simulate(s, {**sig, "setup": "pa_pullback_raw"}, spread)
+        if t:
+            out.append(t)
+    return out
 
 
 def run_plans(s: P.Series, ctx: S.Context, spread=SPREAD):

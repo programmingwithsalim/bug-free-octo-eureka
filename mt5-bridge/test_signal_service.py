@@ -156,6 +156,19 @@ def test_alert_policy_follows_the_backtest_gate_and_user_overrides():
     assert svc.allowed(sig(), cfg, gate)[0] is True
 
 
+def test_price_action_indicator_alerts_are_off_until_proven_and_one_trade_at_a_time():
+    svc, clock, log, d = make()
+    cfg, raw = svc.config(), sig(setup="pa_pullback_raw", score=0)
+    assert svc.allowed(raw, cfg, {})[0] is False                                        # unproven: silent by default
+    assert svc.allowed(raw, cfg, {"pa_pullback_raw": {"passes": True}})[0] is True      # passes the gate: alerts, and the missing score does not block it
+    cfg["setups"]["pa_pullback_raw"] = "on"
+    assert svc.allowed(raw, cfg, {})[0] is True                                         # explicit opt-in
+    svc.state["open"].append({"id": "x", "setup": "pa_pullback_raw", "time": 1, "side": "buy", "sl": 1, "tp": 2, "mode": "trend"})
+    ok, why = svc.allowed(raw, cfg, {})
+    assert ok is False and "one trade" in why                                           # a trade is still tracked: no second signal
+    assert svc.allowed(sig(setup="sweep_mss"), {**cfg, "setups": {"sweep_mss": "on"}}, {})[0] is True     # other setups are unaffected
+
+
 def test_evidence_text_is_honest_about_unproven_setups():
     bt = {"report": {"setups": [{"setup": "sweep_mss", "passes": False, "total": {"n": 493, "avg_r": 0.04, "win": 0.41}, "out_of_sample": {"n": 148, "avg_r": -0.15}},
                                 {"setup": "draw_12", "passes": True, "total": {"n": 122, "avg_r": 0.20, "win": 0.6}, "out_of_sample": {"n": 40, "avg_r": 0.15}}]}}
