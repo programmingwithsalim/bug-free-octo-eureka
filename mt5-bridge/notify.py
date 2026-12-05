@@ -79,7 +79,7 @@ def fmt_price(x):
 def format_signal(sig, evidence=None):
     """-> (title, body). Short first line (toast), full checklist below (Telegram / feed)."""
     side = sig["side"].upper()
-    head = f"{side} XAUUSD: {sig['name']}"
+    head = f"{side} {sig.get('symbol') or 'XAUUSD'}: {sig['name']}"
     if sig.get("kind") != "plan":
         head += f" [{sig['score']}]"
     b = sig.get("bias") or {}

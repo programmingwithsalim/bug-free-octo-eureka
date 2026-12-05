@@ -42,13 +42,25 @@ SETUPS = {
 PLAN_HOURS = (7, 12)
 PLAN_MIN_ATR, PLAN_MAX_ATR = 1.0, 12.0
 HIGH_IMPACT = ("High",)
+CRYPTO_PREFIXES = ("BTC", "ETH", "LTC", "XRP", "SOL", "DOGE", "BNB")
+
+
+def is_crypto(symbol: str) -> bool:
+    """Crypto trades 24/7 (weekends included) and has no London/New York 'session'; gold/FX follow the weekday market."""
+    return symbol.upper().startswith(CRYPTO_PREFIXES)
+
+
+def round_step(price: float) -> float:
+    """Spacing of 'round number' levels traders watch: 50 for gold-sized prices, 1000 for BTC-sized prices."""
+    return 50.0 if price < 10_000 else 1000.0
 
 
 class Context:
     """Everything a detector needs beyond the M15 bars. `htf` is a bias.HTF (H1 + H4). All lookups are causal."""
 
-    def __init__(self, s: P.Series, tf=ENTRY_TF, htf: "BIAS.HTF|None" = None, events=None):
+    def __init__(self, s: P.Series, tf=ENTRY_TF, htf: "BIAS.HTF|None" = None, events=None, symbol="XAUUSDm"):
         self.s, self.tf, self.tfs, self.htf = s, tf, TF_SEC[tf], htf
+        self.symbol, self.crypto = symbol, is_crypto(symbol)
         self.events = sorted((e for e in (events or []) if e.get("impact") in HIGH_IMPACT and e.get("country") == "USD"), key=lambda e: e["time"])
         self._ev_times = [e["time"] for e in self.events]
         self.day, self.asia, count = {}, {}, {}
@@ -224,8 +236,8 @@ def score(cand, ctx: Context, i, r, mode):
     hit = next((x for x in ctx.key_levels(i) if lvl is not None and abs(lvl - x["price"]) <= 0.5 * a), None)
     if hit and cand["setup"] != "range_scalp":
         parts.append((10, f"At a key level: {hit['label']} {hit['price']:.2f}"))
-    elif lvl is not None and abs(lvl - round(lvl / 50) * 50) <= 0.3 * a:
-        parts.append((5, f"Near the round number {round(lvl / 50) * 50:.0f}"))
+    elif lvl is not None and abs(lvl - round(lvl / round_step(lvl)) * round_step(lvl)) <= 0.3 * a:
+        parts.append((5, f"Near the round number {round(lvl / round_step(lvl)) * round_step(lvl):.0f}"))
     if cand.get("equal"):
         parts.append((5, "Equal highs/lows: a deeper liquidity pool"))
     if cand.get("swept"):
@@ -239,7 +251,8 @@ def score(cand, ctx: Context, i, r, mode):
     elif rr >= 2:
         parts.append((8, f"Reward:risk {rr:.1f}"))
     hour = ((s.t[i] + ctx.tfs) % 86400) // 3600
-    parts.append((5, "London/New York session") if 7 <= hour < 20 else (-5, "Thin session (Asia / late NY)"))
+    if not ctx.crypto:                                                   # crypto has no thin/liquid session in the same sense
+        parts.append((5, "London/New York session") if 7 <= hour < 20 else (-5, "Thin session (Asia / late NY)"))
     ev = ctx.news_window(i)
     if ev and cand["setup"] != "news_sweep":
         parts.append((-30, f"News window: {ev['title']} at {_hhmm(ev['time'])} UTC. Spreads widen and moves are erratic"))
@@ -327,7 +340,7 @@ def draw_plan(ctx: Context, i):
     s = ctx.s
     t_close = s.t[i] + ctx.tfs
     hour, rem = (t_close % 86400) // 3600, (t_close % 86400) % 3600
-    if hour not in PLAN_HOURS or rem != 0 or ((t_close // 86400) + 4) % 7 >= 5 or i < 45:
+    if hour not in PLAN_HOURS or rem != 0 or (not ctx.crypto and ((t_close // 86400) + 4) % 7 >= 5) or i < 45:
         return None
     lv = {l["label"]: l["price"] for l in ctx.key_levels(i)}
     pdh, pdl = lv.get("Previous day high"), lv.get("Previous day low")

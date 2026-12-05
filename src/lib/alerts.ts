@@ -3,7 +3,7 @@ export type SetupPref = "auto" | "on" | "off";
 
 export interface AlertsConfig {
   enabled: boolean;
-  symbol: string;
+  symbols: string[];
   channels: { desktop: boolean; sound: boolean; telegram: { enabled: boolean; token: string; chatId: string } };
   minScore: number;
   maxPerDay: number;
@@ -18,7 +18,7 @@ export interface AlertsConfig {
 
 export const DEFAULT_ALERTS: AlertsConfig = {
   enabled: true,
-  symbol: "XAUUSDm",
+  symbols: ["XAUUSDm", "BTCUSDm"],
   channels: { desktop: true, sound: true, telegram: { enabled: false, token: "", chatId: "" } },
   minScore: 70,
   maxPerDay: 6,
@@ -50,7 +50,11 @@ export function sanitizeAlerts(raw: unknown, keepToken = ""): AlertsConfig {
   for (const k of SETUP_KEYS) if (su[k] === "on" || su[k] === "off" || su[k] === "auto") setups[k] = su[k];
   return {
     enabled: bool(r.enabled, D.enabled),
-    symbol: typeof r.symbol === "string" && /^[A-Za-z0-9._#-]{1,24}$/.test(r.symbol) ? r.symbol : D.symbol,
+    symbols: (() => {
+      const ok = Array.isArray(r.symbols) ? r.symbols.filter((s: unknown): s is string => typeof s === "string" && /^[A-Za-z0-9._#-]{1,24}$/.test(s)) : [];
+      const uniq = [...new Set(ok)].slice(0, 6) as string[];
+      return uniq.length ? uniq : [...D.symbols];
+    })(),
     channels: {
       desktop: bool(ch.desktop, true), sound: bool(ch.sound, true),
       telegram: {
@@ -89,8 +93,13 @@ export interface Snapshot {
   h4: { trend: string; structure: string; er: number } | null; h1: { trend: string; structure: string; er: number; hi: number; lo: number } | null;
   levels: { price: number; kind: string; label: string }[]; draw: { label: string; price: number; distance: number } | null;
 }
+export interface Market { bar_time: number | null; snapshot: Snapshot | null; error: string | null; spread?: number }
+/** Display names and the symbols the app knows how to talk about (any MT5 symbol can be added to the config). */
+export const SYMBOL_LABELS: Record<string, string> = { XAUUSDm: "Gold", BTCUSDm: "Bitcoin" };
+export const symbolLabel = (s: string) => SYMBOL_LABELS[s] ?? s;
 export interface SignalStatus {
-  pid: number; ts: number; connected: boolean; error: string | null; enabled: boolean; symbol: string; bar_time: number | null; snapshot: Snapshot | null;
+  pid: number; ts: number; connected: boolean; error: string | null; enabled: boolean; symbol: string; symbols: string[]; markets: Record<string, Market>;
+  bar_time: number | null; snapshot: Snapshot | null;
   news: { ok: boolean; note: string; upcoming: { time: number; title: string; impact: string; forecast?: string; previous?: string }[] };
   today: number; forward: Record<string, { n: number; wins: number; sum_r: number }>; open: number; config: AlertsConfig;
 }

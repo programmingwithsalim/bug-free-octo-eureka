@@ -191,6 +191,30 @@ def test_trend_mode_retargets_to_a_key_level():
     assert len(sell2) == 1 and sell2[0].get("target_label") is None and sell2[0]["tp"] < 100   # the near level pays too little; no full previous day exists here, so the measured move stands
 
 
+def test_crypto_rules_differ_from_gold():
+    assert S.is_crypto("BTCUSDm") and S.is_crypto("ethusd") and not S.is_crypto("XAUUSDm")
+    assert S.round_step(4100.0) == 50.0 and S.round_step(98_500.0) == 1000.0
+    # a Saturday 12:00 UTC close: gold has no plan (market closed), crypto does
+    sat = int(__import__("datetime").datetime(2026, 11, 14, 12, 0, tzinfo=__import__("datetime").timezone.utc).timestamp())
+    rows = []
+    for t in range(sat - 6 * 86400, sat, 900):
+        k = (t % 86400) // 900
+        p = 100 + 8 * __import__("math").sin(2 * __import__("math").pi * k / 96 - 1.0)
+        rows.append((t, p, p + 0.4, p - 0.4, p))
+    s = Series(rows)
+    i = s.n - 1                                                        # the bar that closes exactly at 12:00 Saturday
+    gold = S.Context(s, "M15", symbol="XAUUSDm")
+    btc = S.Context(s, "M15", symbol="BTCUSDm")
+    assert S.draw_plan(gold, i) is None
+    plan = S.draw_plan(btc, i)
+    assert plan is None or (plan["setup"] == "draw_12" and plan["side"] in ("buy", "sell"))      # eligible on a weekend; may still be skipped by the distance rule
+    # no session bonus/penalty for crypto
+    cand = {"setup": "double_top", "side": "sell", "entry": 100.0, "sl": 103.0, "tp": 94.0, "level": 100.0, "reasons": [], "points": []}
+    r = {"ok": True, "bias": "bearish", "strength": "strong", "regime": "trending", "h4": {"trend": "down"}, "h1": {"trend": "down"}, "why": ""}
+    sess = lambda ctx: [p for _, p in S.score(cand, ctx, i, r, "trend")[1] if "session" in p.lower()]
+    assert sess(gold) and not sess(btc)
+
+
 def test_snapshot_states_bias_action_and_nearest_draw_on_liquidity():
     s = Series(rows_m15(3, lambda d, k: (100 + 10 * d, 101 + 10 * d + (4 if k == 40 else 0), 99 + 10 * d - (3 if k == 20 else 0), 100.5 + 10 * d)))
     ctx = S.Context(s, "M15", htf=StubHTF("up", "up"))

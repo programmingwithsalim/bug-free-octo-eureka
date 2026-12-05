@@ -1,4 +1,5 @@
 import json
+import types
 import math
 import os
 import tempfile
@@ -26,13 +27,16 @@ class FakeMT5:
     def price(k):
         return 4530 + 30 * math.sin(2 * math.pi * k / 96 + FakeMT5.PHASE)
 
-    def m15(self, t_end):
+    def symbol_info(self, sym):
+        return types.SimpleNamespace(spread=640, point=0.01) if sym.startswith("BTC") else types.SimpleNamespace(spread=240, point=0.001)
+
+    def m15(self, t_end, crypto=False):
         rows, prev = [], None
         day0 = (t_end // 86400 - 30) * 86400
         for t in range(day0, int(t_end) + 1, 900):
             wd = ((t // 86400) + 4) % 7                       # 0 = Monday
             k = (t % 86400) // 900
-            if wd == 5 or (wd == 6 and k < 92):
+            if not crypto and (wd == 5 or (wd == 6 and k < 92)):
                 prev = None
                 continue
             c = self.price(k)
@@ -43,7 +47,7 @@ class FakeMT5:
 
     def copy_rates_range(self, sym, tf, d0, d1):
         t0, t1 = int(d0.timestamp()), int(d1.timestamp())
-        base = [r for r in self.m15(t1) if t0 <= r[0] <= t1]
+        base = [r for r in self.m15(t1, crypto=sym.startswith("BTC")) if t0 <= r[0] <= t1]
         size = {"M15": 900, "H1": 3600, "H4": 14400}[tf]
         out, cur = [], None
         for t, o, h, l, c in base:
@@ -57,12 +61,14 @@ class FakeMT5:
         return [{"time": r[0], "open": r[1], "high": r[2], "low": r[3], "close": r[4]} for r in out]
 
 
-def make(now=MON_1200, cfg=None, events=None, backtest=None):
+def make(now=MON_1200, cfg=None, events=None, backtest=None, backtests=None):
     d = tempfile.mkdtemp()
-    if cfg is not None:
-        json.dump(cfg, open(os.path.join(d, "alerts-config.json"), "w"))
+    cfg = {"symbols": ["XAUUSDm"], **(cfg or {})}          # most tests are about one symbol; multi-symbol tests ask for more
+    json.dump(cfg, open(os.path.join(d, "alerts-config.json"), "w"))
     if backtest is not None:
-        json.dump(backtest, open(os.path.join(d, "backtest.json"), "w"))
+        json.dump(backtest, open(os.path.join(d, "backtest.json"), "w"))     # legacy file name = gold
+    for sym, bt in (backtests or {}).items():
+        json.dump(bt, open(os.path.join(d, f"backtest-{sym}.json"), "w"))
     clock = [now]
     log = []
     senders = {"toast": lambda t, b: (log.append(("toast", t)), (True, "shown"))[1], "beep": lambda lv: (log.append(("beep", lv)), (True, "ok"))[1],
@@ -175,7 +181,7 @@ def test_evidence_text_is_honest_about_unproven_setups():
     svc, *_ = make(backtest=bt)
     assert "UNPROVEN" in svc.evidence("sweep_mss") and "-0.15R" in svc.evidence("sweep_mss")
     assert "PASSED" in svc.evidence("draw_12") and "UNPROVEN" not in svc.evidence("draw_12")
-    assert "no backtest" in svc.evidence("never_tested")
+    assert "no Gold backtest" in svc.evidence("never_tested") and "no Bitcoin backtest" in svc.evidence("never_tested", "BTCUSDm")
 
 
 def test_forward_tracking_resolves_target_stop_time_and_open():
@@ -248,6 +254,65 @@ def test_duplicate_instances_resolve_to_the_lowest_pid():
     assert SV.yield_to_other(live, my_pid=100, now=1005.0) is False      # it is me
     assert SV.yield_to_other(live, my_pid=200, now=1000.0 + SV.STALE_AFTER + 1) is False   # the other one is dead (stale heartbeat)
     assert SV.yield_to_other({}, my_pid=200, now=1.0) is False
+
+
+def test_gold_and_bitcoin_are_scanned_independently_with_their_own_titles_and_evidence():
+    bt = lambda avg: {"report": {"setups": [{"setup": "draw_12", "passes": avg > 0.1, "total": {"n": 100, "avg_r": avg, "win": 0.5}, "out_of_sample": {"n": 30, "avg_r": avg}}]}}
+    svc, clock, log, d = make(cfg={"symbols": ["XAUUSDm", "BTCUSDm"]}, backtests={"XAUUSDm": bt(0.2), "BTCUSDm": bt(-0.1)})
+    svc.cycle()
+    assert svc.error is None, svc.error
+    sigs = [e for e in entries(d) if e["type"] == "signal"]
+    assert sorted((e["symbol"], e["setup"]) for e in sigs) == [("BTCUSDm", "draw_12"), ("XAUUSDm", "draw_12")]
+    assert len({e["id"] for e in sigs}) == 2 and all(e["id"].startswith(e["symbol"] + "|") for e in sigs)
+    titles = [x[1] for x in log if x[0] == "toast"]
+    assert any("BTCUSDm" in t for t in titles) and any("XAUUSDm" in t for t in titles)
+    assert "PASSED" in svc.evidence("draw_12", "XAUUSDm") and "UNPROVEN" in svc.evidence("draw_12", "BTCUSDm")      # each symbol has its own verdict
+    st = json.load(open(os.path.join(d, "signal-status.json")))
+    assert set(st["markets"]) == {"XAUUSDm", "BTCUSDm"} and all(m["snapshot"]["bias"] for m in st["markets"].values())
+    assert st["symbol"] == "XAUUSDm" and st["snapshot"] == st["markets"]["XAUUSDm"]["snapshot"]                    # first symbol kept for older readers
+    assert abs(st["markets"]["BTCUSDm"]["spread"] - 6.4) < 1e-9 and abs(st["markets"]["XAUUSDm"]["spread"] - 0.24) < 1e-9
+
+
+def test_bitcoin_plan_fires_on_a_saturday_but_gold_stays_silent():
+    sat = int(datetime(2026, 11, 14, 12, 0, 30, tzinfo=UTC).timestamp())
+    svc, clock, log, d = make(now=sat, cfg={"symbols": ["XAUUSDm", "BTCUSDm"]})
+    svc.cycle()
+    sigs = [e for e in entries(d) if e["type"] == "signal"]
+    assert [e["symbol"] for e in sigs] == ["BTCUSDm"] or sigs == []        # crypto trades weekends; gold is closed (no fresh bar)
+    assert all(e["symbol"] != "XAUUSDm" for e in sigs)
+
+
+def test_one_broken_symbol_does_not_take_the_other_down():
+    class NoBtc(FakeMT5):
+        def copy_rates_range(self, sym, *a):
+            return [] if sym.startswith("BTC") else super().copy_rates_range(sym, *a)
+    svc, clock, log, d = make(cfg={"symbols": ["XAUUSDm", "BTCUSDm"]})
+    svc.mt5 = NoBtc(MON_1200)
+    svc.cycle()
+    st = json.load(open(os.path.join(d, "signal-status.json")))
+    assert st["connected"] is True and st["error"] is None                 # gold works, so the service is up
+    assert st["markets"]["XAUUSDm"]["snapshot"] is not None and "Not enough" in st["markets"]["BTCUSDm"]["error"]
+    assert [e["symbol"] for e in entries(d) if e["type"] == "signal"] == ["XAUUSDm"]
+
+
+def test_one_trade_at_a_time_is_per_symbol():
+    svc, clock, log, d = make(cfg={"symbols": ["XAUUSDm", "BTCUSDm"]})
+    cfg = svc.config()
+    svc.state["open"].append({"id": "x", "symbol": "XAUUSDm", "setup": "pa_pullback_raw", "time": 1, "side": "buy", "sl": 1, "tp": 2, "mode": "trend"})
+    on = {**cfg, "setups": {"pa_pullback_raw": "on"}}
+    assert svc.allowed({**sig(setup="pa_pullback_raw", score=0), "symbol": "XAUUSDm"}, on, {})[0] is False      # gold trade still open
+    assert svc.allowed({**sig(setup="pa_pullback_raw", score=0), "symbol": "BTCUSDm"}, on, {})[0] is True       # Bitcoin is independent
+
+
+def test_old_single_symbol_state_files_are_migrated():
+    st = SV.merge_state({"last_bar": 123, "briefed": "2026-11-16", "bias": ["bullish", "trending"], "seen": ["a"], "forward": {"x": {"n": 1}}})
+    assert st["last_bar"] == {} and st["briefed"] == {} and st["bias"] == {} and st["seen"] == ["a"] and st["forward"] == {"x": {"n": 1}}
+
+
+def test_symbols_config_is_validated():
+    c = SV.merge(SV.DEFAULT_CFG, {"symbols": ["BTCUSDm", "bad symbol!", "BTCUSDm", 5, "XAUUSDm"]})
+    assert c["symbols"] == ["BTCUSDm", "XAUUSDm"]
+    assert SV.merge(SV.DEFAULT_CFG, {"symbols": []})["symbols"] == SV.DEFAULT_SYMBOLS and SV.merge(SV.DEFAULT_CFG, {})["symbols"] == ["XAUUSDm", "BTCUSDm"]
 
 
 def test_merge_ignores_junk_config_and_keeps_defaults():

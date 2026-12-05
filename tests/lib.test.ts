@@ -94,10 +94,10 @@ describe("alert settings", () => {
     expect(DEFAULT_ALERTS.channels.telegram.enabled).toBe(false);
     expect(DEFAULT_ALERTS.setups).toEqual({});                       // unproven setups stay "auto" (silent unless they passed the gate)
     expect(sanitizeAlerts(null)).toEqual(DEFAULT_ALERTS);
-    const c = sanitizeAlerts({ minScore: 5, maxPerDay: 999, symbol: "bad symbol!", setups: { sweep_mss: "maybe", range_scalp: "on", nonsense: "on" }, news: { minutes: [0, 30, 30, "10", 99999] }, quiet: { start: 30, end: -3 } });
+    const c = sanitizeAlerts({ minScore: 5, maxPerDay: 999, symbols: ["bad symbol!", "BTCUSDm", "BTCUSDm", 7], setups: { sweep_mss: "maybe", range_scalp: "on", nonsense: "on" }, news: { minutes: [0, 30, 30, "10", 99999] }, quiet: { start: 30, end: -3 } });
     expect(c.minScore).toBe(40);
     expect(c.maxPerDay).toBe(30);
-    expect(c.symbol).toBe("XAUUSDm");
+    expect(c.symbols).toEqual(["BTCUSDm"]);
     expect(c.setups).toEqual({ range_scalp: "on" });
     expect(c.news.minutes).toEqual([30, 10, 240]);
     expect(c.quiet).toMatchObject({ start: 23, end: 0 });
