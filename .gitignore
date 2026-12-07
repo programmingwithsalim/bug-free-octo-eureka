@@ -9,3 +9,6 @@ data/
 .env*.local
 __pycache__/
 .pytest_cache/
+
+# strategy lab: large per-trade dumps (regenerate with research/strategy_lab.py)
+research/results/trades_*.csv
